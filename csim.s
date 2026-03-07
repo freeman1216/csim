@@ -118,12 +118,24 @@ interactive_start:
     bl tx_str
 interactive:
     bl get_input
-    ldrb r0,[r11]
-    cmp r0,#0x72
+    ldrb r3,[r11]
+    cmp r3,#0x72
     beq sim_start
-    cmp r0,#0x69
+    cmp r3,#0x68
+    beq interactive_start
+    cmp r3,#0x74
     beq print_info
+    add r1,r11,#2
     bl parse_hex
+    cmp r3,#0x70
+    it eq
+    moveq r1,#0
+    beq cache_inter
+    cmp r3,#0x69
+    it eq
+    moveq r1,#1
+    bne interactive
+cache_inter:
     bl check_cache
     b interactive
 print_info:
@@ -131,7 +143,9 @@ print_info:
     bl tx_str
     bl print_info_func
     b interactive
+cache_inter:
 .ltorg
+
 
 .thumb_func
 print_info_func:
@@ -162,7 +176,8 @@ pi_loop:
 
 .thumb_func
 check_cache:
-    push {lr}
+    push {r6,lr}
+    mov r6,r1
     mov r3,#1
     lsl r3,r5
     and r1,r0,r8
@@ -182,6 +197,8 @@ check_loop:
     add r4,#4
     bne check_loop
 fail:
+    cmp r6,#1
+    beq exit
     cmp r5,#0
     ite eq
     streq r0,[r9,r1]
@@ -190,23 +207,82 @@ fail:
     ldr r0,=miss_str
     b exit
 success:
+    cmp r6,#1
+    beq inv
     cmp r5,#0
     it ne
     blne cache_hit
     ldr r0,=hit_str
+    b exit
+inv: 
+    cmp r5,#0 
+    orr r0,#1
+    ite eq 
+    streq r0,[r9,r1]
+    blne invalidate
+    ldr r0,=inv_str
 exit:
     bl tx_str
-    pop {pc}
+    pop {r6,pc}
 .ltorg
 
+
 .thumb_func
-cache_hit:
-    push {r1,r5}
+invalidate:
+    push {r0,r1,r4,r5,r6}
     sub r0,r4,r1
     /*r0 is the index of the way hit*/
     lsr r0,#2
     ldr r2,[r9,r1]
+    ands r6,r2,#1
+    lsr r2,#1
+    mov r4,r5
+    subs r4,#1
+    mov r5,#0
+inv_loop:
+    mov r1,#1
+    /*look at the index bits from the top*/
+    lsr r3,r0,r4
+    /*same idea as cache miss, traverse the plru tree*/
+    lsl r1,r5
+     
+    lsl r5,#1
+    ands r3,#1
+    beq clear
+    add r5,#2
+    /*try to clear the bit if its 1 to point it away from the logic*/
+    orr r2,r1
+    b inv_cont
+clear:
+    add r5,#1
+    /*try to toggle the bit */
+    bic r2,r1
+inv_cont:
+    subs r4,#1
+    bcs inv_loop
+    lsl r2,#1
+    pop {r0,r1,r4}
+    cbnz r4, update_full
+    orr r2,#1
+    b inv_exit
+update_full:
+    orr r2,r6
+    orr r0,#1
+    str r0,[r9,r4]
+inv_exit:
+    pop {r5,r6}
+    /*tag is preseved*/
+    str r2,[r9,r1]
+    bx lr
 
+.thumb_func
+cache_hit:
+    push {r1,r5,r6}
+    sub r0,r4,r1
+    /*r0 is the index of the way hit*/
+    lsr r0,#2
+    ldr r2,[r9,r1]
+    ands r6,r2,#1
     lsr r2,#1
     mov r4,r5
     subs r4,#1
@@ -232,16 +308,18 @@ toggle:
 hit_cont:
     subs r4,#1
     bcs hit_loop
-    pop {r1,r5}
     lsl r2,#1
+    orr r2,r6
+    pop {r1,r5,r6}
     /*tag is preseved*/
     str r2,[r9,r1]
     bx lr
 
 .thumb_func
 cache_miss:
-    push {r0,r1,r5}
+    push {r0,r1,r5,r6}
     ldr r0,[r9,r1]
+    ands r6,r0,#1
     lsr r0,#1
     
     mov r4,#1
@@ -279,8 +357,10 @@ miss_cont:
     lsl r4,#2
     mov r3,r0
     lsl r3,#1
-    pop {r0,r1,r5}
     cmp r4,#0
+    it ne
+    orrne r3,r6
+    pop {r0,r1,r5,r6}
     beq update_zero 
     add r4,r1
     str r0,[r9,r4]
@@ -325,7 +405,6 @@ print_nl:
 .thumb_func
 parse_hex:
     mov r0,#0
-    mov r1,r11
 parse_hex_loop:
     ldrb r2,[r1],#1
     cmp r2,#0
@@ -433,10 +512,12 @@ start_str2:
 start_str3:
     .asciz "input log2(number of ways)\r\n"
 interactive_str:
-    .asciz "i = print current tags, r = restart the application, everything else is interpreted as an address\r\n"
+    .asciz "h = print this str,t = print current tags, r = restart the application,i [addr] = invalidate addr , p [addr] = poke addr\r\n"
 hit_str:
     .asciz "HIT!\r\n"
 miss_str:
     .asciz "MISS!\r\n"
 info_str:
     .asciz "Current tags are : \r\n"
+inv_str:
+    .asciz "Invalidated \r\n"
