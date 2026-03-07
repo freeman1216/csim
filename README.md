@@ -6,7 +6,8 @@ Implements direct mapped and bitPLRU based set associative caches
 Made for stm32f411ce
 Output is on USART1
 
-i = print current tags, r = restart the application, everything else is interpreted as an address
+h = print this str, t = print current tags, r = restart the application,i addr = invalidate addr , p addr = poke addr
+
 
 To build write
 ```shell
